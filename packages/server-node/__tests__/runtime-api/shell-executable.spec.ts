@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -93,6 +93,50 @@ describe('SessionManager.create — shell 可执行文件校验', () => {
     await expect(sm.create({ session_id: 'dup', shell, cwd: dir })).rejects.toThrow('already in use');
     await first;
     expect(ptyMocks.spawn).toHaveBeenCalledTimes(1);
+  });
+
+  // Linux 非标准目录的 $SHELL(NixOS / Linuxbrew 等)不存在 / 是目录时,默认 shell 不静默回退 /bin/sh,
+  // 与标准前缀下已卸载的 $SHELL 一样由 create 报错。
+  describe('Linux 非标准目录的默认 $SHELL', () => {
+    let originalShell: string | undefined;
+    beforeEach(() => {
+      originalShell = process.env.SHELL;
+      vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      if (originalShell === undefined) delete process.env.SHELL;
+      else process.env.SHELL = originalShell;
+    });
+
+    it('不存在 → SHELL_NOT_FOUND,不 spawn', async () => {
+      const shell = path.join(dir, 'run', 'current-system', 'sw', 'bin', 'zsh');
+      process.env.SHELL = shell;
+      await expect(new SessionManager().create({ cwd: dir })).rejects.toMatchObject({
+        code: 'SHELL_NOT_FOUND',
+        message: `Path to shell executable "${shell}" does not exist`,
+      });
+      expect(ptyMocks.spawn).not.toHaveBeenCalled();
+    });
+
+    it('是目录 → SHELL_NOT_A_FILE,不 spawn', async () => {
+      const shell = path.join(dir, 'zsh');
+      mkdirSync(shell);
+      process.env.SHELL = shell;
+      await expect(new SessionManager().create({ cwd: dir })).rejects.toMatchObject({
+        code: 'SHELL_NOT_A_FILE',
+      });
+      expect(ptyMocks.spawn).not.toHaveBeenCalled();
+    });
+
+    it('可执行的 shell → 用它 spawn', async () => {
+      const shell = path.join(dir, 'zsh');
+      writeFileSync(shell, '#!/bin/sh\n');
+      chmodSync(shell, 0o755);
+      process.env.SHELL = shell;
+      await new SessionManager().create({ cwd: dir });
+      expect(ptyMocks.spawn).toHaveBeenCalledWith(shell, expect.any(Array), expect.any(Object));
+    });
   });
 
   it('不带路径的命令名不校验,交给 node-pty 按 PATH 查找(行为不变)', async () => {

@@ -32,7 +32,7 @@
   "devDependencies": {
     "tsx": "^4.22.3",
     "typescript": "^5.7.2",
-    "vitest": "^3.2.6",
+    "vitest": "^4.1.12",
     "@types/node": "^22.10.0",
     "@continuo-terminal/protocol": "workspace:*",
     "@continuo-terminal/server-node": "workspace:*",

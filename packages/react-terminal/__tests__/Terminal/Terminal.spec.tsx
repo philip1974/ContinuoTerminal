@@ -23,25 +23,28 @@ vi.mock('@xterm/xterm', () => {
     clearTextureAtlas: vi.fn(),
     unicode: { activeVersion: '6' as string },
   });
-  return { Terminal: vi.fn().mockImplementation(() => makeMocks()) };
+  // Vitest 4: mocks invoked with `new` need a `function` (not arrow) impl.
+  return { Terminal: vi.fn().mockImplementation(function () { return makeMocks(); }) };
 });
 
 vi.mock('@xterm/addon-fit', () => ({
-  FitAddon: vi.fn().mockImplementation(() => ({ fit: vi.fn(), activate: vi.fn(), dispose: vi.fn() })),
+  FitAddon: vi.fn().mockImplementation(function () { return { fit: vi.fn(), activate: vi.fn(), dispose: vi.fn() }; }),
 }));
 
 vi.mock('@xterm/addon-unicode11', () => ({
-  Unicode11Addon: vi.fn().mockImplementation(() => ({ activate: vi.fn(), dispose: vi.fn() })),
+  Unicode11Addon: vi.fn().mockImplementation(function () { return { activate: vi.fn(), dispose: vi.fn() }; }),
 }));
 
 // Mirrors Continuo main repo's useTerminal test mock (onContextLoss callback
 // kept available so the dispose-on-loss wire still type-checks at runtime).
 vi.mock('@xterm/addon-webgl', () => ({
-  WebglAddon: vi.fn().mockImplementation(() => ({
-    activate: vi.fn(),
-    onContextLoss: vi.fn(),
-    dispose: vi.fn(),
-  })),
+  WebglAddon: vi.fn().mockImplementation(function () {
+    return {
+      activate: vi.fn(),
+      onContextLoss: vi.fn(),
+      dispose: vi.fn(),
+    };
+  }),
 }));
 
 // Topic 53: ResizeObserver isn't in jsdom; stub it as no-op.

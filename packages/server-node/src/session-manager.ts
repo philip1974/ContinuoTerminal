@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
 import { Buffer } from 'node:buffer';
@@ -145,6 +146,31 @@ function stripAnsi(input: string): string {
   );
 }
 
+function shellLaunchError(code: string, message: string): Error & { code: string } {
+  const err = new Error(message) as Error & { code: string };
+  err.code = code;
+  return err;
+}
+
+/**
+ * spawn 前校验 shell 可执行文件。node-pty 在 Unix 上对不存在的文件不抛错(spawn-helper execvp 失败后以 1 退出、
+ * 没有输出),宿主只能显示「退出码 1」;这里先报出可理解的原因,带稳定 code 供宿主本地化。
+ * Ported from VSCode src/vs/platform/terminal/node/terminalProcess.ts `_validateExecutable`(MIT,同文案)。
+ * 只校验绝对路径:命令名(如 `bash`)仍交给 node-pty 按 PATH 查找(VSCode 用 findExecutable 查 PATH,这里不移植)。
+ */
+async function validateShellExecutable(shell: string): Promise<void> {
+  if (!path.isAbsolute(shell)) return;
+  let isFile: boolean;
+  try {
+    isFile = (await stat(shell)).isFile();
+  } catch {
+    throw shellLaunchError('SHELL_NOT_FOUND', `Path to shell executable "${shell}" does not exist`);
+  }
+  if (!isFile) {
+    throw shellLaunchError('SHELL_NOT_A_FILE', `Path to shell executable "${shell}" is not a file or a symlink`);
+  }
+}
+
 export class SessionManager {
   private sessions = new Map<string, SessionState>();
   private _onData: ((sessionId: string, chunk: string) => void) | undefined;
@@ -158,6 +184,12 @@ export class SessionManager {
   }
 
   async create(input: SessionManagerCreateInput): Promise<CreateSessionOutput> {
+    // getDefaultShell() 已处理平台默认(Windows→powershell.exe;Mac/Linux 校验 $SHELL
+    // 后回退)。旧实现 `process.env.SHELL ?? '/bin/zsh'` 在 Windows 无 $SHELL 时会 spawn
+    // 字面量 /bin/zsh 崩溃,且不校验 $SHELL。见 cross-platform-audit P0。
+    const shell = input.shell ?? getDefaultShell();
+    // 唯一的 await 放在 id 查重之前:查重 → spawn → sessions.set 仍同步完成,并发同 id 创建不会都通过查重。
+    await validateShellExecutable(shell);
     if (input.session_id !== undefined) {
       if (input.session_id.length === 0) {
         throw new RangeError(`Session id must be non-empty`);
@@ -172,10 +204,6 @@ export class SessionManager {
     }
     const args = input.args ?? [];
     const cwd = input.cwd ? path.resolve(input.cwd) : process.cwd();
-    // getDefaultShell() 已处理平台默认(Windows→powershell.exe;Mac/Linux 校验 $SHELL
-    // 后回退)。旧实现 `process.env.SHELL ?? '/bin/zsh'` 在 Windows 无 $SHELL 时会 spawn
-    // 字面量 /bin/zsh 崩溃,且不校验 $SHELL。见 cross-platform-audit P0。
-    const shell = input.shell ?? getDefaultShell();
     const cols = input.cols ?? DEFAULT_COLS;
     const rows = input.rows ?? DEFAULT_ROWS;
     const title = input.name || path.basename(cwd) || 'terminal';

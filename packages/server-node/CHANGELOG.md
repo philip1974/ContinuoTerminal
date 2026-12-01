@@ -17,6 +17,15 @@ next bump.
 
 ### Fixed
 
+- **Missing shell executable no longer surfaces as a bare exit code 1.**
+  On Unix `node-pty` does not throw for a nonexistent file (its
+  `spawn-helper` `execvp` fails and exits 1 with no output), so a stale
+  `$SHELL` showed only "exit code 1". `SessionManager.create` now checks an
+  absolute shell path before spawning (ported from VS Code
+  `terminalProcess._validateExecutable`) and rejects with `code:
+  'SHELL_NOT_FOUND'` (`Path to shell executable "…" does not exist`) or
+  `code: 'SHELL_NOT_A_FILE'`; nothing is spawned or registered. Bare
+  command names are still resolved by `node-pty` via `PATH`.
 - **`terminal.read_output` cursor off-by-one** (round-6 P1). The pre-fix
   `chunk.seq > sinceSeq` filter combined with `nextSeq` being
   incremented AFTER seq assignment caused idle polling consumers to

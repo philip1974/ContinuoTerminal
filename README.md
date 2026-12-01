@@ -79,4 +79,6 @@ under [`.github/ISSUE_TEMPLATE/`](./.github/ISSUE_TEMPLATE).
 
 ## License
 
-MIT — see [`LICENSE`](./LICENSE).
+MIT — see [`LICENSE`](./LICENSE). Code ported from other projects is
+listed with its license under "Third-party notices" in the package's own
+`LICENSE` (currently [`packages/server-node/LICENSE`](./packages/server-node/LICENSE)).

@@ -146,7 +146,7 @@ function stripAnsi(input: string): string {
   );
 }
 
-function shellLaunchError(code: string, message: string): Error & { code: string } {
+function codedError(code: string, message: string): Error & { code: string } {
   const err = new Error(message) as Error & { code: string };
   err.code = code;
   return err;
@@ -155,8 +155,10 @@ function shellLaunchError(code: string, message: string): Error & { code: string
 /**
  * spawn 前校验 shell 可执行文件。node-pty 在 Unix 上对不存在的文件不抛错(spawn-helper execvp 失败后以 1 退出、
  * 没有输出),宿主只能显示「退出码 1」;这里先报出可理解的原因,带稳定 code 供宿主本地化。
- * Ported from VSCode src/vs/platform/terminal/node/terminalProcess.ts `_validateExecutable`(MIT,同文案)。
+ * Ported from VSCode src/vs/platform/terminal/node/terminalProcess.ts `_validateExecutable`(MIT,英文文案相同;
+ * 许可见本包 LICENSE 的 Third-party notices)。
  * 只校验绝对路径:命令名(如 `bash`)仍交给 node-pty 按 PATH 查找(VSCode 用 findExecutable 查 PATH,这里不移植)。
+ * 刻意差异:目录报 SHELL_NOT_A_FILE(is not a file or a symlink);VSCode 的 findExecutable 把目录当不存在,报 does not exist。
  */
 async function validateShellExecutable(shell: string): Promise<void> {
   if (!path.isAbsolute(shell)) return;
@@ -164,15 +166,17 @@ async function validateShellExecutable(shell: string): Promise<void> {
   try {
     isFile = (await stat(shell)).isFile();
   } catch {
-    throw shellLaunchError('SHELL_NOT_FOUND', `Path to shell executable "${shell}" does not exist`);
+    throw codedError('SHELL_NOT_FOUND', `Path to shell executable "${shell}" does not exist`);
   }
   if (!isFile) {
-    throw shellLaunchError('SHELL_NOT_A_FILE', `Path to shell executable "${shell}" is not a file or a symlink`);
+    throw codedError('SHELL_NOT_A_FILE', `Path to shell executable "${shell}" is not a file or a symlink`);
   }
 }
 
 export class SessionManager {
   private sessions = new Map<string, SessionState>();
+  /** create 在 spawn 前 await 期间的占位(id → 是否已被 kill / dispose 取消)。 */
+  private pendingCreates = new Map<string, { cancelled: boolean }>();
   private _onData: ((sessionId: string, chunk: string) => void) | undefined;
   private _maxBytes: number;
   private readonly _onExit: ((sessionId: string, info: { exitCode: number; signal?: number }) => void) | undefined;
@@ -188,19 +192,29 @@ export class SessionManager {
     // 后回退)。旧实现 `process.env.SHELL ?? '/bin/zsh'` 在 Windows 无 $SHELL 时会 spawn
     // 字面量 /bin/zsh 崩溃,且不校验 $SHELL。见 cross-platform-audit P0。
     const shell = input.shell ?? getDefaultShell();
-    // 唯一的 await 放在 id 查重之前:查重 → spawn → sessions.set 仍同步完成,并发同 id 创建不会都通过查重。
-    await validateShellExecutable(shell);
     if (input.session_id !== undefined) {
       if (input.session_id.length === 0) {
         throw new RangeError(`Session id must be non-empty`);
       }
-      if (this.sessions.has(input.session_id)) {
+      if (this.sessions.has(input.session_id) || this.pendingCreates.has(input.session_id)) {
         throw new RangeError(`Session id "${input.session_id}" already in use`);
       }
     }
     const id = input.session_id ?? randomUUID();
     if (input.args !== undefined && !Array.isArray(input.args)) {
       throw new TypeError(`args must be a string[] when provided`);
+    }
+    // 唯一的 await(shell 校验)期间登记「创建中」占位:查重算上它(并发同 id 创建不会都通过);kill / dispose
+    // 该 id 时标记取消 —— 否则 kill 对未登记 id 是空操作,校验返回后照常 spawn 并登记 → 无人认领的孤儿 PTY。
+    const pending = { cancelled: false };
+    this.pendingCreates.set(id, pending);
+    try {
+      await validateShellExecutable(shell);
+    } finally {
+      this.pendingCreates.delete(id);
+    }
+    if (pending.cancelled) {
+      throw codedError('SESSION_CREATE_CANCELLED', `Session "${id}" was killed while being created`);
     }
     const args = input.args ?? [];
     const cwd = input.cwd ? path.resolve(input.cwd) : process.cwd();
@@ -358,6 +372,9 @@ export class SessionManager {
     const grace = input.gracePeriodMs ?? 0;
     const session = this.sessions.get(input.session_id);
     if (!session) {
+      // 仍在 create 的 await 中:标记取消,create 不再 spawn(见 create)。
+      const pending = this.pendingCreates.get(input.session_id);
+      if (pending) pending.cancelled = true;
       return {};
     }
 
@@ -398,7 +415,8 @@ export class SessionManager {
     // removeSession bookkeeping completed) before this returns. The main()
     // shutdown handler uses this to give live shells a chance to exit
     // cleanly before the Node process itself exits. Idempotent: a second
-    // call sees an empty sessions Map and returns immediately.
+    // call sees an empty sessions Map and returns immediately. In-flight creates are cancelled too.
+    for (const pending of this.pendingCreates.values()) pending.cancelled = true;
     const ids = [...this.sessions.keys()];
     await Promise.all(ids.map((id) => this.kill({ session_id: id, signal: 'SIGTERM', gracePeriodMs: 0 })));
   }

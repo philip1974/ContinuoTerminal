@@ -25,7 +25,17 @@ next bump.
   `terminalProcess._validateExecutable`) and rejects with `code:
   'SHELL_NOT_FOUND'` (`Path to shell executable "…" does not exist`) or
   `code: 'SHELL_NOT_A_FILE'`; nothing is spawned or registered. Bare
-  command names are still resolved by `node-pty` via `PATH`.
+  command names are still resolved by `node-pty` via `PATH`. Deliberate
+  difference: a directory path gets `SHELL_NOT_A_FILE` ("is not a file or
+  a symlink"); VS Code's `findExecutable` treats a directory as missing and
+  reports "does not exist". Notice: see `LICENSE` (third-party notices).
+- **`kill` / `dispose` during that check no longer leave an orphan PTY.**
+  The check is the only `await` in `create`; the id was not registered
+  yet, so `kill` returned `{}` and `create` then spawned and registered a
+  session nobody owned. `create` now holds an in-flight placeholder for
+  the id (also counted by the duplicate-id check); `kill` / `dispose`
+  mark it cancelled and `create` rejects with `code:
+  'SESSION_CREATE_CANCELLED'` without spawning.
 - **`terminal.read_output` cursor off-by-one** (round-6 P1). The pre-fix
   `chunk.seq > sinceSeq` filter combined with `nextSeq` being
   incremented AFTER seq assignment caused idle polling consumers to

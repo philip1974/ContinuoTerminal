@@ -60,6 +60,41 @@ describe('SessionManager.create — shell 可执行文件校验', () => {
     expect(ptyMocks.spawn).toHaveBeenCalledWith(shell, expect.any(Array), expect.any(Object));
   });
 
+  // 校验是 await:期间 kill / dispose 该 id 不能是空操作,否则 stat 返回后照常 spawn 并登记 → 无人认领的孤儿 PTY。
+  it('校验期间 kill 该 id → create 以 SESSION_CREATE_CANCELLED 拒绝,不 spawn、不登记', async () => {
+    const shell = path.join(dir, 'sh');
+    writeFileSync(shell, '');
+    const sm = new SessionManager();
+    const creating = sm.create({ session_id: 's1', shell, cwd: dir });
+    await sm.kill({ session_id: 's1', signal: 'SIGKILL' });
+    await expect(creating).rejects.toMatchObject({ code: 'SESSION_CREATE_CANCELLED' });
+    expect(ptyMocks.spawn).not.toHaveBeenCalled();
+    expect((await sm.list()).sessions).toEqual([]);
+    // 取消后同 id 可再创建
+    await sm.create({ session_id: 's1', shell, cwd: dir });
+    expect(ptyMocks.spawn).toHaveBeenCalledTimes(1);
+  });
+
+  it('校验期间 dispose → 在途 create 同样取消', async () => {
+    const shell = path.join(dir, 'sh');
+    writeFileSync(shell, '');
+    const sm = new SessionManager();
+    const creating = sm.create({ shell, cwd: dir });
+    await sm.dispose();
+    await expect(creating).rejects.toMatchObject({ code: 'SESSION_CREATE_CANCELLED' });
+    expect(ptyMocks.spawn).not.toHaveBeenCalled();
+  });
+
+  it('同 id 的创建在途时再创建同 id → 拒绝(查重算上在途占位)', async () => {
+    const shell = path.join(dir, 'sh');
+    writeFileSync(shell, '');
+    const sm = new SessionManager();
+    const first = sm.create({ session_id: 'dup', shell, cwd: dir });
+    await expect(sm.create({ session_id: 'dup', shell, cwd: dir })).rejects.toThrow('already in use');
+    await first;
+    expect(ptyMocks.spawn).toHaveBeenCalledTimes(1);
+  });
+
   it('不带路径的命令名不校验,交给 node-pty 按 PATH 查找(行为不变)', async () => {
     const sm = new SessionManager();
     await sm.create({ shell: 'bash', cwd: dir });

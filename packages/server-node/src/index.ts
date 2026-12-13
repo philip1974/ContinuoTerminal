@@ -38,5 +38,14 @@ export type {
   ConnectLocalSocketStdioProxyInput,
   LocalSocketStdioProxy,
 } from './transports/local-socket-proxy.js';
-export { isAllowedShell, getDefaultShell, prepareShellIntegrationEnv } from './shell-env/index.js';
-export type { SupportedShell } from './shell-env/index.js';
+export {
+  isAllowedShell,
+  getDefaultShell,
+  resolveDefaultShell,
+  prepareShellIntegrationEnv,
+} from './shell-env/index.js';
+export type {
+  DefaultShellFallbackReason,
+  DefaultShellResolution,
+  SupportedShell,
+} from './shell-env/index.js';

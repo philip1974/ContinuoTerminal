@@ -36,6 +36,20 @@ next bump.
   the id (also counted by the duplicate-id check); `kill` / `dispose`
   mark it cancelled and `create` rejects with `code:
   'SESSION_CREATE_CANCELLED'` without spawning.
+- **Linux `$SHELL` outside standard prefixes no longer silently falls back
+  to `/bin/sh`.** NixOS (`/run/current-system/sw/bin/zsh`), Linuxbrew
+  (`/home/linuxbrew/.linuxbrew/bin/zsh`), `~/.cargo/bin/nu` etc. are now
+  used as the default shell when `$SHELL` is absolute and both its
+  basename and (when it exists) its realpath's basename are a known shell
+  (`zsh bash sh fish ksh csh nu xonsh pwsh`); an existing regular file must
+  also be executable. A missing / non-file `$SHELL` is kept as-is, like a
+  standard-prefix one, so `create` reports `SHELL_NOT_FOUND` /
+  `SHELL_NOT_A_FILE` instead of hiding the uninstalled shell. New
+  `resolveDefaultShell()` returns `{ shell, fallbackReason?,
+  rejectedShell? }` so hosts can surface why `/bin/sh` was chosen.
+  Caller-supplied shell paths keep the prefix+name allowlist; on Linux
+  `isAllowedShell` additionally accepts only the exact vetted `$SHELL`
+  value. macOS / Windows behaviour is unchanged.
 - **`terminal.read_output` cursor off-by-one** (round-6 P1). The pre-fix
   `chunk.seq > sinceSeq` filter combined with `nextSeq` being
   incremented AFTER seq assignment caused idle polling consumers to
